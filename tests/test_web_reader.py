@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from quietleaf_service.app import make_app
 from quietleaf_service.archive import ArchiveStore
-from quietleaf_service.adapters import SourceError
+from quietleaf_service.adapters import MAX_CHAPTER_ID_LENGTH, SourceError, require_chapter_id, require_id
 
 
 TOKEN = "web-reader-test-token"
@@ -95,6 +95,38 @@ def test_progress_round_trip_conflict_and_idempotent_lost_ack(tmp_path):
     restarted = ArchiveStore(tmp_path)
     assert restarted.reading_position("fixture", "book")["chapterId"] == "two"
     assert restarted.text("fixture", "book", "one").startswith("<script>")
+
+
+@pytest.mark.parametrize("length", [100, 101, 133, MAX_CHAPTER_ID_LENGTH])
+def test_long_chapter_ids_round_trip_through_saved_reader_text_and_progress(tmp_path, length):
+    identifier = "chapter-91-" + "x" * (length - len("chapter-91-"))
+    store = ArchiveStore(tmp_path)
+    seed(store)
+    store.save_chapters("fixture", "book", [{"id": identifier, "title": "Source Chapter 91", "ordinal": 3}])
+    store.save_text("fixture", "book", identifier, "An original local fixture.")
+    with TestClient(make_app([Source()], TOKEN, tmp_path)) as api:
+        rows = api.get("/v1/reader/books/fixture/book", headers=AUTH).json()["chapters"]
+        assert rows[-1]["id"] == identifier and rows[-1]["archived"]
+        chapter = api.get(f"/v1/reader/books/fixture/book/chapters/{identifier}", headers=AUTH)
+        assert chapter.status_code == 200 and chapter.json()["id"] == identifier
+        text = api.get(f"/v1/books/fixture/book/chapters/{identifier}/text", headers=AUTH)
+        assert text.status_code == 200 and text.text == "An original local fixture."
+        position = api.put("/v1/reading-progress/fixture/book", headers=AUTH, json=update(identifier))
+        assert position.status_code == 200 and position.json()["progress"]["chapterId"] == identifier
+    assert ArchiveStore(tmp_path).reading_position("fixture", "book")["chapterId"] == identifier
+
+
+def test_chapter_limits_do_not_relax_other_identifiers_or_allow_unsafe_slugs(tmp_path):
+    assert require_chapter_id("x" * 101) == "x" * 101
+    with pytest.raises(SourceError):
+        require_id("x" * 101)
+    for identifier in ("x" * 257, "../chapter", "chapter/name", "chapter%2fname", "chapter\n", ""):
+        with pytest.raises(SourceError):
+            require_chapter_id(identifier)
+    with TestClient(make_app([Source()], TOKEN, tmp_path)) as api:
+        path = "/v1/reading-progress/fixture/book"
+        for changes in ({"chapterId": "x" * 257}, {"clientId": "x" * 101}, {"eventId": "x" * 101}):
+            assert api.put(path, headers=AUTH, json={**update(), **changes}).status_code == 422
 
 
 def test_concurrent_writers_have_one_winner(tmp_path):

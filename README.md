@@ -1,4 +1,4 @@
-# QuietLeaf Content Service (v0.16.4)
+# QuietLeaf Content Service (v0.16.5)
 
 A small Python HTTPS-ready API **separate** from the Android reader. It supplies books through configured adapters while QuietLeaf stores progress and downloaded chapters locally. Running the service is optional: Gutenberg and imports work without it. When using the service, you need a reachable server; the app rejects plain HTTP.
 
@@ -78,6 +78,8 @@ For a CubeCoders AMP host and Cloudflare Tunnel, see [`DEPLOYMENT_AMP_CLOUDFLARE
 `catalog/catalog.json` is a manually maintained catalog. Each book includes a stable ID, title, author, genre, description and chapter list. Each chapter may have a `file` pointing to a UTF-8 TXT file under `catalog/` and `copyPermitted: true`. A chapter without an eligible file is **metadata only** (not downloaded). No copying occurs when importing metadata. You can build this catalog from original work, author-provided feeds or legitimately obtained, downloadable chapters.
 
 IDs use only letters, numbers, underscores and hyphens; they deliberately do **not** include hostnames. Do not rename book or chapter IDs if you want to preserve your Android reading history when a source domain changes.
+
+Chapter IDs may contain up to **256 characters** (v0.16.5); source/book/job/client/event identifiers remain limited to 100. Full source chapter slugs are preserved, never truncated or hashed. Source chapter labels and sequential list positions are different: missing upstream labels must not be invented to make positions match.
 
 Set `QUIETLEAF_CATALOG_DIR` to use a different catalog folder.
 
@@ -259,6 +261,14 @@ Jobs persist `range_start`/`range_end` and snapshot the selected chapter IDs at 
 - Authenticated `/v1/diagnostics` includes sanitized dependency/native-PDF build versions and parser-limit readiness, without environment values, paths or secrets. It does not expose inventory anonymously or start the source browser.
 
 The existing single-user token permissions and stateless 30-day signed sessions remain the same: logout clears the browser cookie; it does not revoke a previously stolen copy. Session revocation, scoped credentials/MFA and a full operational host/browser review are separate follow-ups.
+
+### Long NovelPing chapter IDs and bounded repair (v0.16.5)
+
+NovelPing chapter lists/text, saved archive APIs, reading-progress chapter IDs, and the web reader now accept full 256-character chapter slugs. This fixes valid source entries silently omitted by the former shared 100-character cap. Other identifiers retain their original bounds. Link title attributes preserve source labels inside chapter-list templates.
+
+Existing saved indexes are **not rewritten automatically by this release**. Normal follows may discover omitted chapters after restart, so an approved targeted repair must temporarily stop the target follow before deployment and check for active jobs. Install the matching Android compatibility update before refreshing its index; older clients independently reject long chapter IDs.
+
+An operator-only, hash-pinned, backup-first procedure is available for the specifically reviewed 62-chapter NovelPing repair. It exposes no new HTTP or remote-execution API, does not start the app/workers, never rewrites saved bodies or progress, and refuses changed source inventories. See [the operator procedure](docs/CHAPTER_REPAIR.md). Running its CLI requires an explicit verified actual-host database path, private host settings, a reviewed plan, stopped target follow/no target job, and an acknowledged controlled service maintenance window. It must not be pointed at a development database as a substitute for a production backup.
 
 ### Browser tab icon (v0.16.3)
 
@@ -496,6 +506,7 @@ Every `/v1` endpoint requires `Authorization: Bearer <token>` when `QUIETLEAF_AP
 
 ```bash
 python -m pytest -q
+node --test tests/admin_console.test.cjs tests/web_progress.test.cjs tests/web_reader.test.cjs
 ```
 
 Automated tests cover persistent archiving, source-offline fallback, restart and retry recovery, deduplication, storage limits, source removal, simulated NovelPing archiving, complete NovelPing chapter archives, dashboard security, per-source failure isolation, API authentication, text access, metadata-only chapters, book/chapter ordering, a fixture-driven HTML extraction adapter, cross-origin link blocking, robots restrictions, path traversal and authorization requirement.

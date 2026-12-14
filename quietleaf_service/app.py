@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from dotenv import load_dotenv
 
 from . import __version__
-from .adapters import CatalogSource, HtmlSource, Source, SourceError, require_id
+from .adapters import MAX_CHAPTER_ID_LENGTH, CatalogSource, HtmlSource, Source, SourceError, require_chapter_id, require_id
 from .archive import (
     MAX_ARCHIVE_CONCURRENCY,
     MAX_CHECK_INTERVAL_SECONDS,
@@ -60,7 +60,7 @@ class ArchiveRefreshBatch(ChapterRange):
 
 class ReadingProgressUpdate(BaseModel):
     model_config = {"extra": "forbid"}
-    chapterId: str = Field(min_length=1, max_length=100)
+    chapterId: str = Field(min_length=1, max_length=MAX_CHAPTER_ID_LENGTH)
     fraction: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
     baseRevision: int = Field(ge=0, lt=2 ** 63 - 1, strict=True)
     clientId: str = Field(min_length=8, max_length=100)
@@ -349,7 +349,8 @@ def make_app(sources: list[Source], token: str = "", archive_dir: Path | None = 
     @app.get("/v1/reader/books/{source_id}/{book_id}/chapters/{chapter_id}")
     def reader_chapter(source_id: str, book_id: str, chapter_id: str, plain: bool = False, raw: bool = False):
         storage = writable_archive()
-        source_id, book_id, chapter_id = (apply(require_id, value) for value in (source_id, book_id, chapter_id))
+        source_id, book_id = apply(require_id, source_id), apply(require_id, book_id)
+        chapter_id = apply(require_chapter_id, chapter_id)
         if source_id == "private":
             item = apply(private_store().details, book_id)
             rows = apply(private_store().chapters, book_id)
@@ -385,7 +386,7 @@ def make_app(sources: list[Source], token: str = "", archive_dir: Path | None = 
     def update_reading_progress(source_id: str, book_id: str, update: ReadingProgressUpdate):
         storage = writable_archive()
         source_id, book_id = apply(require_id, source_id), apply(require_id, book_id)
-        chapter_id = apply(require_id, update.chapterId)
+        chapter_id = apply(require_chapter_id, update.chapterId)
         if source_id == "private":
             rows = apply(private_store().chapters, book_id)
         else:
@@ -704,7 +705,8 @@ def make_app(sources: list[Source], token: str = "", archive_dir: Path | None = 
 
     @app.get("/v1/books/{source_id}/{book_id}/chapters/{chapter_id}/text", response_class=PlainTextResponse)
     def chapter_text(source_id: str, book_id: str, chapter_id: str):
-        source_id, book_id, chapter_id = (apply(require_id, value) for value in (source_id, book_id, chapter_id))
+        source_id, book_id = apply(require_id, source_id), apply(require_id, book_id)
+        chapter_id = apply(require_chapter_id, chapter_id)
         stored = archive.text(source_id, book_id, chapter_id) if archive else None
         if stored is not None:
             return PlainTextResponse(stored, media_type="text/plain; charset=utf-8")

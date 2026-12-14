@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from .adapters import MAX_TEXT_BYTES, Source, SourceError, require_id
+from .adapters import MAX_TEXT_BYTES, Source, SourceError, require_chapter_id, require_id
 from .content import clean_chapter_text
 from .library_sort import BookSort, book_order
 from .metadata import display_title, publication_status
@@ -240,14 +240,14 @@ class ArchiveStore:
                     VALUES(?, ?, ?, ?, ?)
                     ON CONFLICT(source, book_id, id) DO UPDATE SET
                         title=excluded.title, ordinal=excluded.ordinal
-                """, (source, book_id, require_id(chapter["id"]),
+                """, (source, book_id, require_chapter_id(chapter["id"]),
                       chapter["title"], int(chapter.get("ordinal", idx))))
 
     def save_text(self, source: str, book_id: str, chapter_id: str, body: str):
         size = len(body.encode("utf-8"))
         if not body.strip() or size > MAX_TEXT_BYTES:
             raise SourceError("Empty or oversized chapter")
-        source, book_id, chapter_id = map(require_id, (source, book_id, chapter_id))
+        source, book_id, chapter_id = require_id(source), require_id(book_id), require_chapter_id(chapter_id)
         with self.lock, self._connect() as db:
             old = db.execute("SELECT bytes FROM chapters WHERE source=? AND book_id=? AND id=?",
                              (source, book_id, chapter_id)).fetchone()
@@ -290,14 +290,14 @@ class ArchiveStore:
         with self._connect() as db:
             row = db.execute("""SELECT body FROM chapters
                                  WHERE source=? AND book_id=? AND id=?""",
-                             tuple(map(require_id, (source, book_id, chapter_id)))).fetchone()
+                             (require_id(source), require_id(book_id), require_chapter_id(chapter_id))).fetchone()
         return clean_chapter_text(source, row["body"]) if row and row["body"] is not None else None
 
     def inspected_chapter(self, source: str, book_id: str, chapter_id: str, raw: bool = False) -> dict | None:
         with self._connect() as db:
             row = db.execute("""SELECT id,title,ordinal,body,bytes,updated_at FROM chapters
                                 WHERE source=? AND book_id=? AND id=? AND body IS NOT NULL""",
-                             tuple(map(require_id, (source, book_id, chapter_id)))).fetchone()
+                             (require_id(source), require_id(book_id), require_chapter_id(chapter_id))).fetchone()
         if row is None:
             return None
         cleaned = clean_chapter_text(source, row["body"])
@@ -329,7 +329,8 @@ class ArchiveStore:
 
     def save_reading_position(self, source: str, book_id: str, chapter_id: str, fraction: float,
                              base_revision: int, client_id: str, event_id: str) -> tuple[bool, dict | None]:
-        source, book_id, chapter_id, client_id, event_id = map(require_id, (source, book_id, chapter_id, client_id, event_id))
+        source, book_id, chapter_id = require_id(source), require_id(book_id), require_chapter_id(chapter_id)
+        client_id, event_id = require_id(client_id), require_id(event_id)
         if (type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction <= 1
                 or type(base_revision) is not int or not 0 <= base_revision < 2 ** 63 - 1):
             raise SourceError("Invalid reading position")
@@ -729,7 +730,7 @@ class ArchiveStore:
         if len(chapters) > 100_000:
             raise SourceError("Book has too many chapters")
         normalized = [
-            (require_id(chapter["id"]), chapter["title"], int(chapter.get("ordinal", index)))
+            (require_chapter_id(chapter["id"]), chapter["title"], int(chapter.get("ordinal", index)))
             for index, chapter in enumerate(chapters)
         ]
         with self.lock, self._connect() as db:
@@ -790,7 +791,7 @@ class ArchiveStore:
         size = len(body.encode("utf-8"))
         if not body.strip() or size > MAX_TEXT_BYTES:
             raise SourceError("Empty or oversized chapter")
-        source, book_id, chapter_id = map(require_id, (source, book_id, chapter_id))
+        source, book_id, chapter_id = require_id(source), require_id(book_id), require_chapter_id(chapter_id)
         with self.lock, self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if not self._running_claim(db, job_id, run_token):

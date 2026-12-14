@@ -2,6 +2,7 @@
   "use strict";
   const el = (id) => document.getElementById(id);
   const validId = (id) => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id);
+  const validChapterId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(id);
   const encode = encodeURIComponent;
   const params = new URLSearchParams(location.search);
   const store = { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) };
@@ -142,7 +143,7 @@
     stagePosition();
   }
   async function loadChapter(id, fraction = 0) {
-    if (!current || !validId(id)) return;
+    if (!current || !validChapterId(id)) return;
     stagePosition(); flush();
     const sequence = ++selection;
     controller?.abort(); controller = new AbortController(); readyToSave = false; pageCount = 0; clearImage();

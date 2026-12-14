@@ -16,6 +16,8 @@ from .content import is_hidden_html, remove_hidden_elements
 from .metadata import publication_status
 
 ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+MAX_CHAPTER_ID_LENGTH = 256
+CHAPTER_ID = re.compile(rf"^[A-Za-z0-9_-]{{1,{MAX_CHAPTER_ID_LENGTH}}}$")
 MAX_TEXT_BYTES = 2 * 1024 * 1024
 
 
@@ -40,6 +42,13 @@ def require_id(value: str) -> str:
     return value
 
 
+def require_chapter_id(value: str) -> str:
+    """Keep full upstream chapter slugs without relaxing book/client/event identifiers."""
+    if not CHAPTER_ID.fullmatch(value):
+        raise SourceError("Invalid chapter identifier")
+    return value
+
+
 class CatalogSource:
     supports_genre_search = True
 
@@ -55,7 +64,7 @@ class CatalogSource:
             if book_id in self.books:
                 raise ValueError("Duplicate book ID")
             for chapter in book.get("chapters", []):
-                require_id(chapter["id"])
+                require_chapter_id(chapter["id"])
             ids = [chapter["id"] for chapter in book.get("chapters", [])]
             if len(ids) != len(set(ids)):
                 raise ValueError("Duplicate chapter ID")
@@ -100,7 +109,7 @@ class CatalogSource:
 
     def text(self, book_id: str, chapter_id: str) -> str:
         book = self._book(book_id)
-        chapter = next((ch for ch in book.get("chapters", []) if ch["id"] == require_id(chapter_id)), None)
+        chapter = next((ch for ch in book.get("chapters", []) if ch["id"] == require_chapter_id(chapter_id)), None)
         if chapter is None:
             raise SourceError("Chapter not found")
         if not chapter.get("copyPermitted", False) or not chapter.get("file"):

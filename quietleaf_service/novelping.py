@@ -7,7 +7,7 @@ from urllib.parse import quote, urlsplit
 
 from bs4 import BeautifulSoup
 
-from .adapters import HtmlSource, SourceError, require_id
+from .adapters import HtmlSource, SourceError, require_chapter_id, require_id
 from .content import clean_chapter_text, is_hidden_html, remove_hidden_elements
 from .metadata import display_title, publication_status
 
@@ -252,10 +252,13 @@ class NovelPingSource(HtmlSource):
                 suffix = path[len(prefix):]
                 if "/" in suffix or not suffix.startswith("chapter-"):
                     continue
-                chapter_id = require_id(suffix)
+                chapter_id = require_chapter_id(suffix)
             except SourceError:
                 continue
-            title = display_title(self.id, link.get_text(" ", strip=True)) or chapter_id.replace("-", " ").title()
+            # BeautifulSoup omits template descendants from get_text(); the source
+            # also provides the actual display title on its link.
+            label = link.get_text(" ", strip=True) or link.get("title", "")
+            title = display_title(self.id, label) or chapter_id.replace("-", " ").title()
             number = re.match(r"chapter-(\d+)(?:-|$)", chapter_id, re.I)
             item = (int(number.group(1)) if number else None, chapter_id, title)
             existing = chapters.get(chapter_id)
@@ -272,7 +275,7 @@ class NovelPingSource(HtmlSource):
 
     def text(self, book_id: str, chapter_id: str) -> str:
         book_id = require_id(book_id)
-        chapter_id = require_id(chapter_id)
+        chapter_id = require_chapter_id(chapter_id)
         if not chapter_id.startswith("chapter-"):
             raise SourceError("Invalid chapter identifier")
         page = self._page(f"/book/{book_id}/{chapter_id}")

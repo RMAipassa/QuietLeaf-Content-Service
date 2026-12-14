@@ -184,6 +184,66 @@ def test_novelping_chapters_order_and_duplicate_rejection():
     assert all(ch["downloadable"] for ch in chapters)
 
 
+@pytest.mark.parametrize("authorized", [False, True])
+def test_novelping_preserves_long_chapter_slugs_and_template_titles(authorized):
+    ids = ["chapter-90-current"] + [
+        f"chapter-{number}-" + "x" * (length - len(f"chapter-{number}-"))
+        for number, length in ((91, 101), (92, 133), (93, 256))
+    ] + ["chapter-94-next"]
+    requested = []
+    links = "".join(
+        f'<a href="/book/{BOOK}/{identifier}" title="Chapter {number}: Original label!">'
+        f'<span>Chapter {number}: Original label!</span></a>'
+        for number, identifier in reversed(list(enumerate(ids, 90)))
+    )
+    invalid = (
+        f'<a href="/book/{BOOK}/chapter-95-{"x" * 257}">Too long</a>'
+        f'<a href="https://evil.example/book/{BOOK}/chapter-96-other">Offsite</a>'
+        f'<a href="/book/{BOOK}/chapter-97/nested">Nested</a>'
+    )
+
+    def respond(request):
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        expected = "/ajax/chapter-archive" if authorized else f"/book/{BOOK}"
+        assert request.url.path == expected  # Metadata only; never request prose.
+        return httpx.Response(200, text=f"<template>{links}{links}{invalid}</template>")
+
+    adapter = NovelPingSource(
+        client=httpx.Client(transport=httpx.MockTransport(respond)),
+        access_authorized=authorized,
+    )
+    adapter.min_interval = 0
+    try:
+        rows = adapter.chapters(BOOK)
+    finally:
+        adapter.client.close()
+    assert [row["id"] for row in rows] == ids
+    assert [row["ordinal"] for row in rows] == list(range(5))
+    assert [row["title"] for row in rows] == [f"Chapter {n}: Original label!" for n in range(90, 95)]
+    assert len(requested) == (1 if authorized else 2)
+
+
+def test_novelping_long_chapter_text_uses_the_full_slug_with_mocked_original_prose():
+    identifier = "chapter-91-" + "original-" * 14
+    requested = []
+
+    def respond(request):
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        assert request.url.path == f"/book/{BOOK}/{identifier}"
+        return httpx.Response(200, text=CHAPTER_HTML)
+
+    adapter = source(respond)
+    try:
+        assert "first paragraph" in adapter.text(BOOK, identifier)
+    finally:
+        adapter.client.close()
+    assert requested[-1].endswith(identifier)
+
+
 def test_novelping_text_removes_scripts_and_preserves_paragraphs():
     adapter = source(routes)
     text = adapter.text(BOOK, "chapter-1-hello")

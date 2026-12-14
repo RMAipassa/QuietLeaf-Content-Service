@@ -164,6 +164,48 @@ def test_retry_skips_already_archived_chapters(tmp_path):
         assert len(source.calls) == 4
 
 
+@pytest.mark.parametrize("leased", [False, True])
+def test_merging_long_chapter_metadata_preserves_existing_bodies_and_progress(tmp_path, leased):
+    store = ArchiveStore(tmp_path)
+    book = {"id": "test-story", "title": "Original metadata fixture"}
+    store.save_book("fixture", book)
+    old = [{"id": "chapter-90", "title": "Chapter 90", "ordinal": 0},
+           {"id": "chapter-94", "title": "Chapter 94", "ordinal": 1}]
+    store.save_chapters("fixture", book["id"], old)
+    for row in old:
+        store.save_text("fixture", book["id"], row["id"], "Original saved fixture " + row["id"])
+    accepted, position = store.save_reading_position(
+        "fixture", book["id"], "chapter-90", 0.6, 0, "fixture-client", "fixture-event",
+    )
+    assert accepted
+    with store._connect() as db:
+        before = [tuple(row) for row in db.execute(
+            "SELECT id,body,bytes,updated_at FROM chapters ORDER BY id")]
+    long_ids = [f"chapter-{number}-" + "x" * 120 for number in range(91, 94)]
+    merged = [old[0], *[{"id": identifier, "title": f"Chapter {number}"}
+                        for number, identifier in enumerate(long_ids, 91)], old[1]]
+    merged = [{**row, "ordinal": index} for index, row in enumerate(merged)]
+    if leased:
+        store.enqueue("fixture", book["id"])
+        job = store.next_job()
+        assert store.save_metadata_if_running(job["id"], job["run_token"], "fixture", book, merged)
+        assert store.save_text_if_running(
+            job["id"], job["run_token"], "fixture", book["id"], long_ids[0], "New original fixture.", 1,
+        )
+    else:
+        store.save_chapters("fixture", book["id"], merged)
+    rows = store.chapters("fixture", book["id"])
+    assert [row["id"] for row in rows] == [row["id"] for row in merged]
+    assert [row["ordinal"] for row in rows] == list(range(5))
+    with store._connect() as db:
+        after = [tuple(row) for row in db.execute(
+            "SELECT id,body,bytes,updated_at FROM chapters WHERE id IN ('chapter-90','chapter-94') ORDER BY id")]
+    assert before == after
+    assert store.reading_position("fixture", book["id"]) == position
+    if leased:
+        assert store.text("fixture", book["id"], long_ids[0]) == "New original fixture."
+
+
 def test_queued_job_recovers_from_restart(tmp_path):
     store = ArchiveStore(tmp_path)
     job = store.enqueue("fixture", "test-story")
