@@ -285,25 +285,30 @@ class NovelPingSource(HtmlSource):
         suffix = numeric.group(1) if numeric else chapter_id
         if not numeric and not chapter_id.startswith("chapter-"):
             raise SourceError("Invalid chapter identifier")
-        page = self._page(f"/book/{book_id}/{suffix}")
-        for selector in (
-            "#chapter-content", "#chr-content", ".chapter-content", ".chapter-body", "#chapterBody",
-            ".reading-content", ".read-content", '[class*="chapterContent"]',
-            '[class*="chapter-content"]', "article",
-        ):
-            node = next((candidate for candidate in page.select(selector)
-                         if not is_hidden_html(candidate) and not any(is_hidden_html(parent) for parent in candidate.parents)), None)
-            if node is None:
+        suffixes = (suffix,) if not numeric else (suffix, chapter_id)
+        for candidate_suffix in suffixes:
+            try:
+                page = self._page(f"/book/{book_id}/{candidate_suffix}")
+            except SourceError:
                 continue
-            for child in node.select("script,style,noscript,iframe,nav,button,form,.advertisement,.ads"):
-                child.decompose()
-            remove_hidden_elements(node)
-            chunks = [p.get_text(" ", strip=True) for p in node.select("p")]
-            text = "\n\n".join(chunk for chunk in chunks if chunk)
-            if len(text) < 80:
-                text = node.get_text("\n", strip=True)
-            if len(text) >= 80:
-                cleaned = clean_chapter_text(self.id, text)
-                if cleaned.strip():
-                    return cleaned
+            for selector in (
+                "#chapter-content", "#chr-content", ".chapter-content", ".chapter-body", "#chapterBody",
+                ".reading-content", ".read-content", '[class*="chapterContent"]',
+                '[class*="chapter-content"]', "article",
+            ):
+                node = next((candidate for candidate in page.select(selector)
+                             if not is_hidden_html(candidate) and not any(is_hidden_html(parent) for parent in candidate.parents)), None)
+                if node is None:
+                    continue
+                for child in node.select("script,style,noscript,iframe,nav,button,form,.advertisement,.ads"):
+                    child.decompose()
+                remove_hidden_elements(node)
+                chunks = [p.get_text(" ", strip=True) for p in node.select("p")]
+                text = "\n\n".join(chunk for chunk in chunks if chunk)
+                if len(text) < 80:
+                    text = node.get_text("\n", strip=True)
+                if len(text) >= 80:
+                    cleaned = clean_chapter_text(self.id, text)
+                    if cleaned.strip():
+                        return cleaned
         raise SourceError("Chapter text container was not found or was empty")
