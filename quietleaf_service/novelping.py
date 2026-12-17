@@ -250,9 +250,14 @@ class NovelPingSource(HtmlSource):
                 if not path.startswith(prefix):
                     continue
                 suffix = path[len(prefix):]
-                if "/" in suffix or not suffix.startswith("chapter-"):
+                if "/" in suffix:
                     continue
-                chapter_id = require_chapter_id(suffix)
+                if suffix.isdigit():
+                    chapter_id = require_chapter_id(f"chapter-{suffix}")
+                elif suffix.startswith("chapter-"):
+                    chapter_id = require_chapter_id(suffix)
+                else:
+                    continue
             except SourceError:
                 continue
             # BeautifulSoup omits template descendants from get_text(); the source
@@ -276,9 +281,11 @@ class NovelPingSource(HtmlSource):
     def text(self, book_id: str, chapter_id: str) -> str:
         book_id = require_id(book_id)
         chapter_id = require_chapter_id(chapter_id)
-        if not chapter_id.startswith("chapter-"):
+        numeric = re.fullmatch(r"chapter-(\d+)", chapter_id)
+        suffix = numeric.group(1) if numeric else chapter_id
+        if not numeric and not chapter_id.startswith("chapter-"):
             raise SourceError("Invalid chapter identifier")
-        page = self._page(f"/book/{book_id}/{chapter_id}")
+        page = self._page(f"/book/{book_id}/{suffix}")
         for selector in (
             "#chapter-content", "#chr-content", ".chapter-content", ".chapter-body", "#chapterBody",
             ".reading-content", ".read-content", '[class*="chapterContent"]',

@@ -184,6 +184,38 @@ def test_novelping_chapters_order_and_duplicate_rejection():
     assert all(ch["downloadable"] for ch in chapters)
 
 
+def test_novelping_accepts_live_numeric_chapter_links():
+    requested = []
+
+    def respond(request):
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if request.url.path == "/ajax/chapter-archive":
+            return httpx.Response(200, text='''
+                <template data-chapter-item-template>
+                  <li data-chapter-id="482"><a href="/book/test-novel/482" title="Chapter 482: Final chapter">
+                    <span>Chapter 482: Final chapter</span></a></li>
+                  <li data-chapter-id="1"><a href="/book/test-novel/1" title="Chapter 1: Opening">
+                    <span>Chapter 1: Opening</span></a></li>
+                </template>
+            ''')
+        if request.url.path == "/book/test-novel/1":
+            return httpx.Response(200, text=CHAPTER_HTML)
+        return httpx.Response(404)
+
+    adapter = NovelPingSource(
+        client=httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=False),
+        access_authorized=True,
+    )
+    adapter.min_interval = 0
+    chapters = adapter.chapters(BOOK)
+    assert [chapter["id"] for chapter in chapters] == ["chapter-1", "chapter-482"]
+    assert [chapter["ordinal"] for chapter in chapters] == [0, 1]
+    assert "first paragraph" in adapter.text(BOOK, "chapter-1")
+    assert requested[-1] == "/book/test-novel/1"
+
+
 @pytest.mark.parametrize("authorized", [False, True])
 def test_novelping_preserves_long_chapter_slugs_and_template_titles(authorized):
     ids = ["chapter-90-current"] + [
